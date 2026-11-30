@@ -283,6 +283,9 @@ def add_metric_exporter(
         attributes={SERVICE_NAME: service_name or OTEL_SERVICE_NAME}
     )
 
+    print("OpenTelemetry resource attributes:")
+    print(resource.attributes)
+
     if OTLP_Metric_exporter_endpoint:
         reader = PeriodicExportingMetricReader(
             OTLPMetricExporter(endpoint=OTLP_Metric_exporter_endpoint),
