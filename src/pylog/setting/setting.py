@@ -40,7 +40,7 @@ def configure_telemetry(
     metric_service_name: str | None = None,
 ) -> None:
     """Configure OpenTelemetry exporters and system metrics."""
-    
+
     configure_propagation()
 
     service_name = metric_service_name or OTEL_SERVICE_NAME

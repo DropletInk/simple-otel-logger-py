@@ -2,7 +2,6 @@ import inspect
 import json
 import logging
 import sys
-import os
 from functools import wraps
 from typing import Any, Protocol, TypedDict, runtime_checkable
 
@@ -16,7 +15,6 @@ from pylog.setting import get_environment
 from pylog.setting.setting import get_console_enabled
 from pylog.telemetry import get_tracer
 from pylog.utils.baggage import (
-    configure_baggage_fields,
     configure_baggage_fields_from_env,
     enrich_attributes_with_baggage,
 )
@@ -108,7 +106,6 @@ def otel_tags(
 def log_organiser(
     _logger, method_name: str | None, event_dict: EventDict
 ) -> dict:
-
     attributes = enrich_attributes_with_baggage(event_dict.get("attributes"))
     return {
         "resources": event_dict.get("resources"),

@@ -153,8 +153,10 @@ def test_get_meter_uses_given_name():
         telemetry.metrics, "get_meter", return_value="meter"
     ) as mock_get:
         result = telemetry.get_meter("custom.scope")
+
         mock_get.assert_called_once_with("custom.scope")
-        assert result == "meter"
+        assert isinstance(result, telemetry.BaggageMeter)
+        assert result._meter == "meter"
 
 
 def test_get_meter_defaults_to_service_name():

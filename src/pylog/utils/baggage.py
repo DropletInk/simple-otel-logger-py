@@ -24,10 +24,12 @@ def configure_baggage_fields_from_env() -> None:
         if field:
             baggage_key, separator, attribute_name = field.partition(":")
 
-            if not separator or not baggage_key.strip() or not attribute_name.strip():
-                raise ValueError(
-                    f"Invalid OTEL_BAGGAGE_FIELDS entry: {field}"
-                )
+            if (
+                not separator
+                or not baggage_key.strip()
+                or not attribute_name.strip()
+            ):
+                raise ValueError(f"Invalid OTEL_BAGGAGE_FIELDS entry: {field}")
 
             baggage_fields[baggage_key.strip()] = attribute_name.strip()
 

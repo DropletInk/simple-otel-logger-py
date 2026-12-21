@@ -9,6 +9,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from pylog.logger import log_configure
 from opentelemetry import context, propagate
 
+
 def add_request_id() -> uuid.UUID:
     request_id = uuid.uuid4()
 
@@ -28,10 +29,9 @@ def create_log_middleware(
     async def log_middleware(
         request: Any, call_next: Callable[[Any], Any]
     ) -> Any:
-        
         extracted_context = propagate.extract(request.headers)
         context_restoration_token = context.attach(extracted_context)
-        
+
         try:
             start_time = time.time()
             req_data = request_data(request)
@@ -51,7 +51,7 @@ def create_log_middleware(
 
         finally:
             context.detach(context_restoration_token)
-            
+
     return log_middleware
 
 
