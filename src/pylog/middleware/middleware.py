@@ -29,6 +29,17 @@ def create_log_middleware(
     async def log_middleware(
         request: Any, call_next: Callable[[Any], Any]
     ) -> Any:
+        """Create middleware for request logging and OpenTelemetry baggage propagation.
+
+        Extracts baggage values from incoming request headers and attaches
+        them to the current OpenTelemetry context. This allows baggage values
+        to be accessed throughout request processing, including by loggers
+        and metric instruments.
+
+        The middleware logs request and response information, measures
+        request duration, and restores the previous OpenTelemetry context
+        after processing the request.
+        """
         extracted_context = propagate.extract(request.headers)
         context_restoration_token = context.attach(extracted_context)
 

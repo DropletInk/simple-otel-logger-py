@@ -50,6 +50,30 @@ _system_metrics_instrumented = False
 
 
 def configure_propagation() -> None:
+    """Configure OpenTelemetry to use the W3C Baggage propagator.
+
+    Sets the global text map propagator to W3CBaggagePropagator so that
+    baggage values can be injected into outgoing requests and extracted
+    from incoming requests through HTTP headers.
+
+    Example:
+        # Configure baggage propagation during application startup:
+        configure_propagation()
+
+        # Extract baggage from incoming request headers:
+        extracted_context = propagate.extract(request.headers)
+
+        # Attach the extracted context so baggage is available
+        # throughout the current request:
+        token = context.attach(extracted_context)
+
+        try:
+            # Application code can now access the extracted baggage.
+            pass
+        finally:
+            context.detach(token)
+    """
+
     propagate.set_global_textmap(W3CBaggagePropagator())
 
 
@@ -79,6 +103,14 @@ class SimpleConsoleMetricExporter(MetricExporter):
     }
 
     def __init__(self, watched: set[str] | None = None, logger_factory=None):
+        """Initialize the console metric exporter.
+
+        Configures which metrics should be exported and initializes the
+        internal state used to avoid printing duplicate metric values.
+
+        The logger is created lazily using the provided logger_factory when
+        the first metric needs to be emitted.
+        """
         super().__init__()
         self.watched = watched
         self._last_printed: dict[tuple, str] = {}
@@ -86,12 +118,21 @@ class SimpleConsoleMetricExporter(MetricExporter):
         self._logger = None
 
     def _get_logger(self):
-        """Builds the logger on first use, not at construction time."""
+        """Builds the logger on first use, not at construction time.
+        Uses the logger_factory provided during exporter initialization to
+        create the logger lazily. Once created, the same logger instance is
+        reused for subsequent metric exports.
+        """
         if self._logger is None and self._logger_factory is not None:
             self._logger = self._logger_factory()
         return self._logger
 
     def export(self, metrics_data, **kwargs) -> MetricExportResult:
+        """Export collected OpenTelemetry metrics through the configured logger.
+
+        Iterates over the resource metrics, scope metrics, and individual
+        metrics in the provided ResourceMetrics object.
+        """
         for resource_metrics in metrics_data.resource_metrics:
             service_name = resource_metrics.resource.attributes.get(
                 "service.name", "unknown"
@@ -116,6 +157,16 @@ class SimpleConsoleMetricExporter(MetricExporter):
         application_metrics: dict | None = None,
         gpu_metrics: dict | None = None,
     ) -> None:
+        """Emit a formatted metric message through the configured logger.
+
+        Prevents duplicate metric messages from being emitted by comparing
+        the current message with the previously emitted message for the
+        same metric key.
+
+        If a logger is available, the message and its associated metric data
+        are sent through the logger. Otherwise, the message is printed
+        directly to the console.
+        """
         if self._last_printed.get(key) == message:
             return
         self._last_printed[key] = message
@@ -135,6 +186,11 @@ class SimpleConsoleMetricExporter(MetricExporter):
             print(message)
 
     def _get_metric_category(self, metric_name: str) -> str:
+        """Determine the category to which a metric belongs based on its name.
+
+        Identifies whether a metric is related to CPU, memory, or general
+        application metrics by checking its name.
+        """
         metric_name = metric_name.lower()
 
         if "memory" in metric_name:
@@ -276,6 +332,15 @@ def add_metric_exporter(
     service_name: str | None = None,
     logger_factory=None,
 ) -> MeterProvider:
+    """Configure and register the OpenTelemetry metric exporter.
+
+    Creates a MeterProvider with a PeriodicExportingMetricReader to
+    periodically collect and export application metrics.
+
+    If an OTLP metric exporter endpoint is provided, metrics are exported
+    to the configured endpoint. Otherwise, metrics are exported through
+    SimpleConsoleMetricExporter.
+    """
     global _meter_provider
     configure_baggage_fields_from_env()
 
@@ -308,6 +373,25 @@ def add_metric_exporter(
 
 class BaggageInstrument:
     def __init__(self, instrument):
+        """Initialize a wrapper around an OpenTelemetry metric instrument.
+
+        Stores the original metric instrument so that its operations can be
+        wrapped to automatically enrich metric attributes with OpenTelemetry
+        baggage values.
+
+        Args:
+            instrument: An OpenTelemetry metric instrument, such as a Counter,
+                UpDownCounter, or Histogram.
+
+        Example:
+            # Create an OpenTelemetry counter:
+            meter = get_meter("auth-service")
+            counter = meter.create_counter("auth.login.count")
+            # Wrap the counter with BaggageInstrument:
+            baggage_counter = BaggageInstrument(counter)
+            # Metric operations can now automatically include baggage values.
+            baggage_counter.add(1)
+        """
         self._instrument = instrument
 
     def add(self, amount, attributes=None, context=None):
@@ -320,6 +404,32 @@ class BaggageInstrument:
         )
 
     def record(self, amount, attributes=None, context=None):
+        """Record a measurement with baggage-enriched attributes.
+
+        Retrieves the configured baggage values from the current OpenTelemetry
+        context and adds them to the provided attributes before forwarding the
+        measurement to the underlying instrument.
+
+        Args:
+            amount: Numeric value to record.
+            attributes: Optional attributes associated with the measurement.
+                Existing attribute values take precedence over baggage values.
+            context: Optional OpenTelemetry context used for the measurement.
+
+        Example:
+            # Assume the current baggage contains:
+            # pipeline.run.id = "run-123"
+            histogram.record(
+                250,
+                attributes={"operation": "image-processing"},
+            )
+
+            # The underlying instrument receives:
+            # {
+            #     "operation": "image-processing",
+            #     "pipeline_run_id": "run-123",
+            # }
+        """
         enriched_attributes = enrich_attributes_with_baggage(attributes)
 
         self._instrument.record(
@@ -329,14 +439,37 @@ class BaggageInstrument:
         )
 
     def __getattr__(self, name):
+        """Delegate attribute access to the wrapped OpenTelemetry instrument.
+        If an attribute or method is not found on this wrapper, retrieve it
+        from the underlying instrument. This allows the wrapper to expose
+        the original instrument's functionality without implementing every
+        method itself.
+        """
         return getattr(self._instrument, name)
 
 
 class BaggageMeter:
     def __init__(self, meter):
+        """Initialize a wrapper around an OpenTelemetry meter.
+
+        Stores the original meter so that metric instrument creation methods
+        can be wrapped to automatically enrich measurement attributes with
+        configured OpenTelemetry baggage values.
+
+        Args:
+            meter: An OpenTelemetry Meter instance to wrap.
+
+        Example:
+            original_meter = metrics.get_meter("auth-service")
+            baggage_meter = BaggageMeter(original_meter)
+
+            # Instruments created through baggage_meter will be wrapped.
+            counter = baggage_meter.create_counter("auth.login.count")
+        """
         self._meter = meter
 
     def __getattr__(self, name):
+        """Delegate meter attributes and wrap metric instrument creation methods."""
         attribute = getattr(self._meter, name)
 
         if name in {
