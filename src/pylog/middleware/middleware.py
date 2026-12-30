@@ -7,9 +7,15 @@ import structlog
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from pylog.logger import log_configure
+from opentelemetry import context, propagate
 
 
 def add_request_id() -> uuid.UUID:
+    """Generate a request ID and bind it to the current structlog context.
+
+    Returns:
+        uuid.UUID: Generated request ID.
+    """
     request_id = uuid.uuid4()
 
     structlog.contextvars.bind_contextvars(request_id=request_id)
@@ -28,21 +34,33 @@ def create_log_middleware(
     async def log_middleware(
         request: Any, call_next: Callable[[Any], Any]
     ) -> Any:
-        start_time = time.time()
-        req_data = request_data(request)
-        req_data["request_id"] = add_request_id()
+        """Create middleware for request logging and OpenTelemetry baggage propagation.
 
-        logger.info("Request Started", attributes=req_data)
+        Extracts baggage values from incoming request headers and attaches
+        them to the current OpenTelemetry context.
+        """
+        extracted_context = propagate.extract(request.headers)
+        context_restoration_token = context.attach(extracted_context)
 
-        response = await call_next(request)
+        try:
+            start_time = time.time()
+            req_data = request_data(request)
+            req_data["request_id"] = add_request_id()
 
-        duration = time.time() - start_time
-        res_data = response_data(request, response)
-        logger.info(
-            "Response Received", attributes=res_data, duration=duration
-        )
+            logger.info("Request Started", attributes=req_data)
 
-        return response
+            response = await call_next(request)
+
+            duration = time.time() - start_time
+            res_data = response_data(request, response)
+            logger.info(
+                "Response Received", attributes=res_data, duration=duration
+            )
+
+            return response
+
+        finally:
+            context.detach(context_restoration_token)
 
     return log_middleware
 

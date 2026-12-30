@@ -10,6 +10,7 @@ from .logger import (
 
 __all__ = [
     "ConsoleLogger",
+    "configure_baggage_fields",
     "add_open_telemetry_spans",
     "log_configure",
     "log_organiser",

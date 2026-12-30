@@ -20,6 +20,12 @@ from opentelemetry.sdk.metrics.export import (
 from opentelemetry.sdk.resources import SERVICE_NAME, Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry import propagate
+from opentelemetry.baggage.propagation import W3CBaggagePropagator
+from pylog.utils.baggage import (
+    enrich_attributes_with_baggage,
+    configure_baggage_fields_from_env,
+)
 
 
 import resource as _resource
@@ -41,6 +47,12 @@ provider = trace.get_tracer_provider()
 
 _meter_provider: MeterProvider | None = None
 _system_metrics_instrumented = False
+
+
+def configure_propagation() -> None:
+    """Configure the global propagator to use W3C baggage propagation."""
+
+    propagate.set_global_textmap(W3CBaggagePropagator())
 
 
 def get_tracer() -> object:
@@ -69,6 +81,7 @@ class SimpleConsoleMetricExporter(MetricExporter):
     }
 
     def __init__(self, watched: set[str] | None = None, logger_factory=None):
+        """Initialize the console metric exporter."""
         super().__init__()
         self.watched = watched
         self._last_printed: dict[tuple, str] = {}
@@ -76,12 +89,20 @@ class SimpleConsoleMetricExporter(MetricExporter):
         self._logger = None
 
     def _get_logger(self):
-        """Builds the logger on first use, not at construction time."""
+        """Return the logger, creating it on first use if needed."""
         if self._logger is None and self._logger_factory is not None:
             self._logger = self._logger_factory()
         return self._logger
 
     def export(self, metrics_data, **kwargs) -> MetricExportResult:
+        """Export collected metrics through the configured exporter.
+
+        Args:
+            metrics_data (MetricsData): Collected OpenTelemetry metrics.
+
+        Returns:
+            MetricExportResult: The result of the metric export operation.
+        """
         for resource_metrics in metrics_data.resource_metrics:
             service_name = resource_metrics.resource.attributes.get(
                 "service.name", "unknown"
@@ -106,6 +127,8 @@ class SimpleConsoleMetricExporter(MetricExporter):
         application_metrics: dict | None = None,
         gpu_metrics: dict | None = None,
     ) -> None:
+        """Emit a metric message while suppressing duplicate messages."""
+
         if self._last_printed.get(key) == message:
             return
         self._last_printed[key] = message
@@ -125,6 +148,15 @@ class SimpleConsoleMetricExporter(MetricExporter):
             print(message)
 
     def _get_metric_category(self, metric_name: str) -> str:
+        """Determine the category of a metric based on its name.
+
+        Args:
+            metric_name (str): Name of the metric.
+
+        Returns:
+            str: Metric category (`cpu_metrics`, `memory_metrics`, or
+                `application_metrics`).
+        """
         metric_name = metric_name.lower()
 
         if "memory" in metric_name:
@@ -266,11 +298,17 @@ def add_metric_exporter(
     service_name: str | None = None,
     logger_factory=None,
 ) -> MeterProvider:
+    """Configure and register the OpenTelemetry metric exporter."""
+
     global _meter_provider
+    configure_baggage_fields_from_env()
 
     metric_resource = Resource.create(
         attributes={SERVICE_NAME: service_name or OTEL_SERVICE_NAME}
     )
+
+    print("OpenTelemetry metric resource attributes:")
+    print(metric_resource.attributes)
 
     if OTLP_Metric_exporter_endpoint:
         reader = PeriodicExportingMetricReader(
@@ -292,27 +330,89 @@ def add_metric_exporter(
     return _meter_provider
 
 
+class BaggageInstrument:
+    def __init__(self, instrument):
+        """Initialize a wrapper around an OpenTelemetry metric instrument."""
+
+        self._instrument = instrument
+
+    def add(self, amount, attributes=None, context=None):
+        enriched_attributes = enrich_attributes_with_baggage(attributes)
+
+        self._instrument.add(
+            amount,
+            attributes=enriched_attributes,
+            context=context,
+        )
+
+    def record(self, amount, attributes=None, context=None):
+        """Add a measurement with baggage-enriched attributes."""
+
+        enriched_attributes = enrich_attributes_with_baggage(attributes)
+
+        self._instrument.record(
+            amount,
+            attributes=enriched_attributes,
+            context=context,
+        )
+
+    def __getattr__(self, name):
+        """Delegate attribute access to the wrapped metric instrument.
+
+        Args:
+            name (str): Name of the attribute or method to retrieve.
+
+        Returns:
+            Any: Corresponding attribute or method from the wrapped instrument.
+        """
+        return getattr(self._instrument, name)
+
+
+class BaggageMeter:
+    def __init__(self, meter):
+        """Initialize a wrapper around an OpenTelemetry meter."""
+
+        self._meter = meter
+
+    def __getattr__(self, name):
+        """Delegate meter attributes and wrap metric instrument creation methods."""
+        attribute = getattr(self._meter, name)
+
+        if name in {
+            "create_counter",
+            "create_up_down_counter",
+            "create_histogram",
+        }:
+
+            def create_instrument(*args, **kwargs):
+                instrument = attribute(*args, **kwargs)
+                return BaggageInstrument(instrument)
+
+            return create_instrument
+
+        return attribute
+
+
 # Helper functions
-def get_meter(name: str | None = None) -> metrics.Meter:
-    """Public entrypoint for app code — returns a Meter bound to the
-    shared MeterProvider, using OTEL_SERVICE_NAME as the default scope name."""
-    return metrics.get_meter(name or OTEL_SERVICE_NAME)
+def get_meter(name: str | None = None) -> BaggageMeter:
+    """Get a meter wrapped with automatic baggage enrichment."""
+    meter = metrics.get_meter(name or OTEL_SERVICE_NAME)
+    return BaggageMeter(meter)
 
 
 def get_meter_provider() -> MeterProvider | None:
+    """Get the configured OpenTelemetry meter provider."""
     return _meter_provider
 
 
 def force_flush_metrics(timeout_millis: int = 5000) -> None:
-    """Immediately export current metric values instead of waiting for the
-    periodic interval — useful for per-item progress visibility."""
+    """Force the meter provider to export pending metrics."""
     if _meter_provider is not None:
         _meter_provider.force_flush(timeout_millis)
 
 
 def enable_system_metrics(config: dict | None = None) -> None:
-    """Registers OS/process-level metrics (CPU, memory, GC) on the shared
-    provider. Safe to call more than once — only instruments on the first call."""
+    """Enable system and process metric instrumentation."""
     global _system_metrics_instrumented
     if _system_metrics_instrumented:
         return
