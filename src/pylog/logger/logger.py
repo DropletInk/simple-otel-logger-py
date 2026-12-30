@@ -106,36 +106,16 @@ def otel_tags(
 def log_organiser(
     _logger, method_name: str | None, event_dict: EventDict
 ) -> dict:
-    """Organize log event data into a structured format for output.
+    """Organise log event data and enrich attributes with baggage values.
 
-    Enriches the log attributes with configured OpenTelemetry baggage values
-    using enrich_attributes_with_baggage() and organizes the event data
-    into a consistent structure containing resource, span, severity,
-    metrics, and attribute information.
+Args:
+    logger (Any): Logger instance.
+    method_name (str): Name of the logging method.
+    event_dict (dict[str, Any]): Log event data to process.
 
-    Args:
-        _logger: The structlog logger instance.
-        method_name: The name of the logging method being called.
-        event_dict: The log event dictionary containing the original
-            logging information.
-
-    Returns:
-        A dictionary containing the organized log event data, including
-        baggage-enriched attributes.
-
-    Example:
-        # Existing log attributes:
-        attributes = {"operation": "batch-straighten"}
-
-        # If baggage contains:
-        # pipeline.run.id = "run-123"
-
-        # The resulting attributes will contain:
-        {
-            "operation": "batch-straighten",
-            "pipeline_run_id": "run-123",
-        }
-    """
+Returns:
+    dict[str, Any]: Structured log event data with enriched attributes.
+"""
 
     attributes = enrich_attributes_with_baggage(event_dict.get("attributes"))
     return {

@@ -11,6 +11,11 @@ from opentelemetry import context, propagate
 
 
 def add_request_id() -> uuid.UUID:
+    """Generate a request ID and bind it to the current structlog context.
+
+    Returns:
+        uuid.UUID: Generated request ID.
+    """
     request_id = uuid.uuid4()
 
     structlog.contextvars.bind_contextvars(request_id=request_id)
@@ -32,13 +37,7 @@ def create_log_middleware(
         """Create middleware for request logging and OpenTelemetry baggage propagation.
 
         Extracts baggage values from incoming request headers and attaches
-        them to the current OpenTelemetry context. This allows baggage values
-        to be accessed throughout request processing, including by loggers
-        and metric instruments.
-
-        The middleware logs request and response information, measures
-        request duration, and restores the previous OpenTelemetry context
-        after processing the request.
+        them to the current OpenTelemetry context.
         """
         extracted_context = propagate.extract(request.headers)
         context_restoration_token = context.attach(extracted_context)

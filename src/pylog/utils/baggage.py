@@ -10,52 +10,29 @@ _baggage_fields: dict[str, str] = {}
 def configure_baggage_fields(
     baggage_fields: Mapping[str, str],
 ) -> None:
-    """Configure baggage keys and their corresponding log attribute names.
-
-    This mapping determines which baggage values should be extracted from
-    the current OpenTelemetry context and added to log or metric attributes.
+    """Configure baggage keys and their corresponding attribute names.
 
     Args:
-        baggage_fields: A mapping where keys represent OpenTelemetry baggage
-            names and values represent the corresponding attribute names.
+        baggage_fields (Mapping[str, str]): Mapping of baggage keys to
+            log or metric attribute names.
 
     Example:
         configure_baggage_fields({
             "pipeline.run.id": "pipeline_run_id",
             "project.id": "project_id",
         })
-
-        If the current baggage contains:
-            pipeline.run.id = "run-123"
-
-        The enriched attributes will contain:
-            pipeline_run_id = "run-123"
     """
     global _baggage_fields
     _baggage_fields = dict(baggage_fields)
 
 
 def configure_baggage_fields_from_env() -> None:
-    """Configure baggage field mappings using the OTEL_BAGGAGE_FIELDS environment variable.
+    """Configure baggage field mappings from the environment.
 
-    Reads baggage keys and their corresponding log attribute names from the
-    OTEL_BAGGAGE_FIELDS environment variable and stores the mapping using
-    configure_baggage_fields().
-
-    The environment variable should contain semicolon-separated entries,
-    with each entry following the format:
-        baggage_key:attribute_name
+    Reads OTEL_BAGGAGE_FIELDS as semicolon-separated key:value pairs.
 
     Example:
-        OTEL_BAGGAGE_FIELDS="pipeline.run.id:pipeline_run_id;project.id:project_id"
-
-    This configures the following mappings:
-        pipeline.run.id -> pipeline_run_id
-        project.id -> project_id
-
-    Raises:
-        ValueError: If an entry does not contain a valid baggage key and
-            attribute name separated by a colon.
+        OTEL_BAGGAGE_FIELDS=pipeline.run.id:pipeline_run_id;project.id:project_id
     """
     raw_fields = os.getenv("OTEL_BAGGAGE_FIELDS", "")
     baggage_fields: dict[str, str] = {}
@@ -81,41 +58,13 @@ def configure_baggage_fields_from_env() -> None:
 def enrich_attributes_with_baggage(
     attributes: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
-    """Enrich the provided attributes with values from the current OpenTelemetry baggage.
-
-    Retrieves baggage values using the mappings configured through
-    configure_baggage_fields() and adds them to the provided attributes.
-
-    Existing attributes are preserved. If an attribute name already exists,
-    its existing value takes precedence over the baggage value.
+    """Enrich attributes with configured OpenTelemetry baggage values.
 
     Args:
-        attributes: Optional mapping of existing log or metric attributes
-            to which baggage values should be added.
+        attributes (Mapping[str, object] | None): Existing attributes to enrich.
 
     Returns:
-        A dictionary containing the original attributes along with the
-        configured baggage values.
-
-    Example:
-        # Configure baggage mapping:
-        configure_baggage_fields({
-            "pipeline.run.id": "pipeline_run_id",
-        })
-
-        # Existing attributes:
-        attributes = {"operation": "batch-straighten"}
-
-        # If the current baggage contains:
-        # pipeline.run.id = "run-123"
-
-        enriched = enrich_attributes_with_baggage(attributes)
-
-        # Result:
-        {
-            "operation": "batch-straighten",
-            "pipeline_run_id": "run-123",
-        }
+        dict[str, object]: Attributes containing the original and baggage values.
     """
     enriched_attributes = dict(attributes or {})
 
